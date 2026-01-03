@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mortgage Countdown</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+      background: #0f172a;
+      color: #e5e7eb;
+    }
+
+    .app {
+      background: #020617;
+      width: 100%;
+      max-width: 440px;
+      padding: 24px;
+      border-radius: 18px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.6);
+    }
+
+    h1 { text-align: center; margin-bottom: 18px; font-size: 1.3rem; }
+    label { font-size: 0.8rem; color: #cbd5f5; margin-top: 12px; display: block; }
+    input { width: 100%; padding: 10px; border-radius: 8px; border: none; margin-top: 4px; font-size: 1rem; }
+    button { width: 100%; margin-top: 18px; padding: 12px; font-size: 1rem; font-weight: 700; border: none; border-radius: 10px; background: #22c55e; color: #022c22; cursor: pointer; }
+    .panel { margin-top: 26px; text-align: center; }
+    .meta { font-size: 0.8rem; color: #94a3b8; }
+    .value { font-size: 2rem; font-weight: 700; margin-top: 6px; color: #22c55e; }
+    .secondary { font-size: 1.3rem; font-weight: 600; margin-top: 6px; }
+    .decimals-faint { opacity: 0.55; }
+    .progress { margin-top: 16px; height: 14px; background: #020617; border-radius: 10px; overflow: hidden; border: 1px solid #1e293b; }
+    .bar { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #4ade80); transition: width 0.4s linear; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <h1>Mortgage Balance Countdown</h1>
+  <label>Mortgage amount</label>
+  <input id="principal" type="number" />
+  <label>Annual interest rate (%)</label>
+  <input id="rate" type="number" step="0.01" />
+  <label>Mortgage term (years)</label>
+  <input id="years" type="number" />
+  <label>Mortgage start date</label>
+  <input id="startDate" type="date" />
+  <label>Payments per year</label>
+  <input id="paymentsPerYear" type="number" placeholder="12 = monthly, 26 = fortnightly" />
+  <button id="start">Start / Resume</button>
+
+  <div class="panel">
+    <div class="meta" id="tooltip">Live mortgage balance ⓘ</div>
+    <div id="balance" class="value">$0</div>
+    <div class="progress"><div id="bar" class="bar"></div></div>
+    <div id="percent" class="meta">0% paid off</div>
+    <div class="meta" style="margin-top:14px">Capital paid</div>
+    <div id="capital" class="secondary" style="color:#38bdf8">$0</div>
+    <div class="meta">Interest paid</div>
+    <div id="interest" class="secondary" style="color:#fca5a5">$0</div>
+  </div>
+</div>
+
+<script>
+let timer = null;
+const STORE = 'mortgageCountdownClean';
+
+const principal = document.getElementById('principal');
+const rate = document.getElementById('rate');
+const years = document.getElementById('years');
+const startDate = document.getElementById('startDate');
+const paymentsPerYear = document.getElementById('paymentsPerYear');
+const balanceEl = document.getElementById('balance');
+const capitalEl = document.getElementById('capital');
+const interestEl = document.getElementById('interest');
+const bar = document.getElementById('bar');
+const percent = document.getElementById('percent');
+const tooltip = document.getElementById('tooltip');
+const startBtn = document.getElementById('start');
+
+window.addEventListener('load', () => {
+  const saved = localStorage.getItem(STORE);
+  if (!saved) return;
+  try {
+    const d = JSON.parse(saved);
+    principal.value = d.P;
+    rate.value = d.rate;
+    years.value = d.years;
+    startDate.value = d.startDate;
+    paymentsPerYear.value = d.ppy;
+  } catch {}
+});
+
+function formatCurrency(value, color) {
+  const formatted = value.toLocaleString('en-NZ',{style:'currency',currency:'NZD',minimumFractionDigits:5,maximumFractionDigits:5});
+  const m = formatted.match(/(.*\.\d{2})(\d{3})/);
+  if(!m) return formatted;
+  return '<span style="color:' + color + '">' + m[1] + '<span class="decimals-faint">' + m[2] + '</span></span>';
+}
+
+function start() {
+  if(timer) clearInterval(timer);
+
+  const P = Number(principal.value);
+  const annualRatePct = Number(rate.value);
+  const yrs = Number(years.value);
+  const ppy = Number(paymentsPerYear.value);
+  const startVal = startDate.value;
+
+  if(!P || !annualRatePct || !yrs || !ppy || !startVal){ alert('Please enter all values'); return; }
+
+  localStorage.setItem(STORE, JSON.stringify({P, rate: annualRatePct, years: yrs, startDate: startVal, ppy}));
+
+  const startDateObj = new Date(startVal + 'T00:00:00');
+  const annualRate = annualRatePct / 100;
+  const ratePerPeriod = annualRate / ppy;
+  const totalPeriods = yrs * ppy;
+  const paymentPerPeriod = P * (ratePerPeriod * Math.pow(1+ratePerPeriod,totalPeriods))/(Math.pow(1+ratePerPeriod,totalPeriods)-1);
+
+  const annualInterest = P * annualRate;
+  const annualPayment = paymentPerPeriod * ppy;
+  const annualCapital = annualPayment - annualInterest;
+  if(annualCapital <=0){ alert('Loan would not amortise'); return; }
+
+  const secYear = 365*24*60*60;
+  const capPerSec = annualCapital / secYear;
+  const intPerSec = annualInterest / secYear;
+  const totalSec = yrs*secYear;
+
+  const monthlyPayment = paymentPerPeriod*(ppy/12);
+  const monthlyInterest = annualInterest/12;
+  const monthlyCapital = monthlyPayment - monthlyInterest;
+
+  tooltip.title = `Monthly payment: ${monthlyPayment.toLocaleString('en-NZ',{style:'currency',currency:'NZD'})}\nMonthly interest: ${monthlyInterest.toLocaleString('en-NZ',{style:'currency',currency:'NZD'})}\nMonthly capital paid: ${monthlyCapital.toLocaleString('en-NZ',{style:'currency',currency:'NZD'})}`;
+
+  function render(){
+    const now = new Date();
+    const elapsed = Math.min(Math.floor((now - startDateObj)/1000), totalSec);
+    const capitalPaid = Math.min(elapsed*capPerSec,P);
+    const interestPaid = elapsed*intPerSec;
+    const balance = Math.max(P - capitalPaid,0);
+    const pct = Math.min((capitalPaid/P)*100,100);
+
+    balanceEl.innerHTML = formatCurrency(balance,'#22c55e');
+    capitalEl.innerHTML = formatCurrency(capitalPaid,'#38bdf8');
+    interestEl.innerHTML = formatCurrency(interestPaid,'#fca5a5');
+
+    bar.style.width = pct.toFixed(2) + '%';
+    percent.textContent = pct.toFixed(2) + '% paid off';
+
+    if(balance<=0) clearInterval(timer);
+  }
+
+  render();
+  timer = setInterval(render,1000);
+}
+
+startBtn.addEventListener('click', start);
+</script>
+</body>
+</html>
